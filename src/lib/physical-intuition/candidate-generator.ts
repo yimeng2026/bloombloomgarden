@@ -15,6 +15,7 @@ export function createCandidate(task: IntuitionTask, structure: StructureCard): 
     causal_poset: "检验偏序、因果链与连续极限是否具有可区分的观测映射",
     relation_graph: "检验图不变量与目标观测之间是否存在可重复关系",
     symmetry_invariants: "检验对称性和守恒量在独立数据或干预下是否保持",
+    geometric_cobordism: "检验配边、局域粘合、可对偶性和观测量映射是否在目标模型中同时成立",
   };
   return {
     ...structure,
@@ -40,6 +41,7 @@ export function generateCandidates(task: IntuitionTask): IntuitionCard[] {
   if (task.triggers?.discreteOrder) keys.push("causal_poset");
   if (task.triggers?.relationalNetwork) keys.push("relation_graph");
   if (task.triggers?.noisyMeasurements) keys.push("sparse_symbolic_dynamics");
+  if (task.triggers?.geometricFieldTheory) keys.push("geometric_cobordism");
   if (keys.length === 0) keys.push("symmetry_invariants");
   return [...new Set(keys)].map((key) => createCandidate(task, getStructureCard(key)!));
 }

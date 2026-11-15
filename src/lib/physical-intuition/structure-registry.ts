@@ -52,6 +52,13 @@ const CARDS: StructureCard[] = [
     baselineDifference: "以不变量压缩候选模型，而非仅增加参数",
     quickChecks: ["群作用", "守恒量", "表示", "对称破缺"],
   },
+  {
+    key: "geometric_cobordism",
+    signature: "带几何结构的配边、局域函子、光滑高阶范畴与可对偶对象",
+    possibleUses: uses("几何场论的局域—整体映射候选", "Grady–Pavlov 几何配边框架中的完全延展函子场论", "用配边图组织理论拼接问题", "存在配边或高阶范畴就直接证明某个统一物理理论"),
+    baselineDifference: "从单一全局方程转向带几何结构的局域数据、粘合与对偶约束",
+    quickChecks: ["配边与边界定义", "局域粘合条件", "可对偶性", "观测量映射", "适用范畴"],
+  },
 ];
 
 export function listStructureCards(): StructureCard[] {

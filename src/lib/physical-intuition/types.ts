@@ -38,6 +38,7 @@ export interface IntuitionTask {
     relationalNetwork?: boolean;
     noisyMeasurements?: boolean;
     discreteOrder?: boolean;
+    geometricFieldTheory?: boolean;
   };
 }
 

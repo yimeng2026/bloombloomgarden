@@ -26,12 +26,12 @@ function post(body) {
   });
 }
 
-test("structures GET returns all six typed cards without upgrading evidence", async () => {
+test("structures GET returns all seven typed cards without upgrading evidence", async () => {
   const response = await getStructures();
   const payload = await response.json();
   assert.equal(response.status, 200);
   assert.equal(payload.success, true);
-  assert.equal(payload.data.structures.length, 6);
+  assert.equal(payload.data.structures.length, 7);
   assert.ok(payload.data.structures.every((card) => card.possibleUses.some((use) => use.status === "rejected")));
   assert.equal(payload.evidenceUpgrade, false);
 });

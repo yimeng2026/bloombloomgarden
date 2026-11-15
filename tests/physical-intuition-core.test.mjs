@@ -20,11 +20,12 @@ export function taskFixture(overrides = {}) {
   };
 }
 
-test("registry exposes six structured cards with typed usage labels and rejection boundaries", () => {
+test("registry exposes seven structured cards with typed usage labels and rejection boundaries", () => {
   const cards = listStructureCards();
-  assert.equal(cards.length, 6);
+  assert.equal(cards.length, 7);
   assert.deepEqual(cards.map((card) => card.key).sort(), [
     "causal_poset",
+    "geometric_cobordism",
     "hamiltonian_dynamics",
     "matrix_states",
     "relation_graph",
@@ -142,5 +143,19 @@ test("synthetic data is labeled and cannot masquerade as a real observational di
   }));
   assert.equal(result.syntheticData, true);
   assert.ok(result.issues.some((issue) => issue.code === "synthetic_data"));
+  assert.equal(result.evidenceUpgrade, false);
+});
+
+test("geometric field theory clues expose a bounded cobordism candidate", () => {
+  const card = getStructureCard("geometric_cobordism");
+  assert.ok(card);
+  assert.ok(card.possibleUses.some((use) => use.status === "historical" && use.label.includes("函子场论")));
+  assert.ok(card.possibleUses.some((use) => use.status === "rejected"));
+  assert.ok(card.quickChecks.includes("可对偶性"));
+  const result = evaluateIntuitionTask(taskFixture({ triggers: { geometricFieldTheory: true } }));
+  const candidate = result.cards.find((item) => item.key === "geometric_cobordism");
+  assert.ok(candidate);
+  assert.equal(candidate.mathStatus, "proposal");
+  assert.equal(candidate.physicalStatus, "analogy");
   assert.equal(result.evidenceUpgrade, false);
 });
