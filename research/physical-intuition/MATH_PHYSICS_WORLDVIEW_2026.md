@@ -2,7 +2,7 @@
 
 **版本**：3.4（2026-11-08；初稿 2026-10-26）
 **性质**：批判性综述、方法论框架与仓库整改依据；不是新的物理统一理论
-**配套文档**：`TOE_RESEARCH_ATLAS_2026.md`、`CNF_RESTRUCTURING_2026.md`、`62_mathematical_hierarchy_emergence.md`
+**配套文档**：`TOE_RESEARCH_ATLAS_2026.md`、[CNF_RESTRUCTURING_2026.md](https://github.com/yimeng2026/TOE-SYLVA/blob/423836ba6f0c82dfa32dc4dc3f3fb094fbd70a26/framework/CNF_RESTRUCTURING_2026.md)、`62_mathematical_hierarchy_emergence.md`
 
 > 本文把“内部数学真理”“物理模型的适用性”“研究组织的资源分配”分开。文中使用“已核实”只表示已读取所指来源的相关部分，不表示独立证明了来源中的全部定理，更不表示独立复现了其实验。
 
@@ -294,7 +294,7 @@ CNF 的研究对象应是从局部因果结构到宏观可观测量的映射，�
 - 把兼容性检查、后验拟合、独立新预言和独立实验复现分开；
 - 对化学、材料、地质和生物数据额外保存原始读数、样品/仪器元数据、预处理、排除规则和独立数据源。化学数据确有错误和造假风险，但不能在无统计依据时给整个学科定罪；通用的高风险证据审计比笼统怀疑更可靠。
 
-具体整改见 `CNF_RESTRUCTURING_2026.md`，系统课题见 `TOE_RESEARCH_ATLAS_2026.md`。
+具体整改见 [CNF_RESTRUCTURING_2026.md](https://github.com/yimeng2026/TOE-SYLVA/blob/423836ba6f0c82dfa32dc4dc3f3fb094fbd70a26/framework/CNF_RESTRUCTURING_2026.md)，系统课题见 `TOE_RESEARCH_ATLAS_2026.md`。
 
 ## 7. 最终数学物理观
 
