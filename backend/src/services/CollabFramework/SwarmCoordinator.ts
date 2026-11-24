@@ -532,34 +532,53 @@ export class SwarmCoordinator extends EventEmitter {
     const startTime = Date.now();
     const agentIds = chariot.agentIds;
     const mode = chariot.executionMode;
+    const collected: SubtaskResult[] = [];
+    let streamFailed = false;
+
+    // 在转发原事件的同时收集真实结果；不重跑非流式版本。
+    const collect = async function* <T extends { type: string }>(events: AsyncIterable<T>): AsyncGenerator<T, void> {
+      for await (const event of events) {
+        if (event.type === 'subtask_complete' || event.type === 'subtask_error') {
+          const item = event as unknown as { subtaskId: string; success?: boolean; data?: unknown; error?: string };
+          collected.push({
+            subtaskId: item.subtaskId,
+            success: event.type === 'subtask_complete' && item.success === true,
+            data: event.type === 'subtask_complete' ? item.data : item.error,
+          });
+        }
+        yield event;
+      }
+    };
 
     yield { type: 'start', chariotId, taskId: task.id, mode, agentCount: agentIds.length };
 
     try {
       switch (mode) {
         case ExecutionMode.SEQUENTIAL:
-          yield* this.executeSequentialStream(agentIds, task);
+          yield* collect(this.executeSequentialStream(agentIds, task));
           break;
         case ExecutionMode.PARALLEL:
-          yield* this.executeParallelStream(agentIds, task);
+          yield* collect(this.executeParallelStream(agentIds, task));
           break;
         case ExecutionMode.HIERARCHICAL:
-          yield* this.executeHierarchicalStream(chariot, agentIds, task);
+          yield* collect(this.executeHierarchicalStream(chariot, agentIds, task));
           break;
         case ExecutionMode.DYNAMIC:
-          yield* this.executeDynamicStream(agentIds, task);
+          yield* collect(this.executeDynamicStream(agentIds, task));
           break;
         default:
+          streamFailed = true;
           yield { type: 'error', error: `Unknown execution mode: ${mode}` };
       }
     } catch (err: any) {
-      yield { type: 'error', error: err.message };
+      streamFailed = true;
+      yield { type: 'error', error: err instanceof Error ? err.message : String(err) };
     }
 
-    const totalElapsed = Date.now() - startTime;
-    // 重新执行一次非流式版本来获取最终结果（或者缓存结果）
-    // 这里简化：直接返回一个聚合结果
-    yield { type: 'complete', result: { success: true, data: [], metadata: { totalSubtasks: agentIds.length, completedSubtasks: 0, failedSubtasks: 0 } }, totalElapsedMs: totalElapsed };
+    const result = streamFailed || collected.length === 0
+      ? { success: false, data: [], metadata: { totalSubtasks: collected.length, completedSubtasks: 0, failedSubtasks: collected.filter(item => !item.success).length } }
+      : this.aggregateResults(collected);
+    yield { type: 'complete', result, totalElapsedMs: Date.now() - startTime };
   }
 
   private async *executeSequentialStream(agentIds: string[], task: Task): AsyncIterable<
