@@ -1,7 +1,15 @@
 import type { ExecutionRecord } from "../organization/types";
+import { parseTaskSpec } from "../organization/types";
+import { routeOrganization } from "../organization/router";
 import { createArtifact, createSignal, type SharedSignal } from "../organization/artifacts";
 
 export type AgentRunner = (agentId: string, input: string) => Promise<ExecutionRecord>;
+
+export function selectOrganizationMode(input: { swarmMode: string; mode: string; taskSpec?: unknown }) {
+  if (input.taskSpec === undefined) return { swarmMode: input.swarmMode, baseMode: input.mode, routed: false, plan: null };
+  const plan = routeOrganization(parseTaskSpec(input.taskSpec));
+  return { swarmMode: plan.swarmMode, baseMode: plan.baseMode ?? "relay", routed: true, plan };
+}
 
 export async function runPipeline(agentIds: string[], input: string, run: AgentRunner) {
   const records: ExecutionRecord[] = [];

@@ -1,11 +1,22 @@
 import { prisma } from "@/lib/prisma";
 import { getAdapter, type AgentConfig, type ChatMessage } from "@/lib/platform-adapter";
+import {
+  runAdversarial as runAdversarialExecutor,
+  runHierarchical as runHierarchicalExecutor,
+  runMentor as runMentorExecutor,
+  runPipeline as runPipelineExecutor,
+  runStigmergy as runStigmergyExecutor,
+  selectOrganizationMode,
+  type AgentRunner,
+} from "@/lib/swarm/executors";
+import { evaluateConsensus, parseBallotVote, tallyBallots } from "@/lib/organization/decision";
+import type { ExecutionRecord } from "@/lib/organization/types";
 
 type AgentInfo = { id: string; name: string; systemPrompt: string; model: string; temperature: number; apiKey: string; llmProvider: string; agentPlatform: string };
+type StreamController = ReadableStreamDefaultController<Uint8Array>;
 
 async function callLLM(provider: string, apiKey: string, model: string, messages: { role: string; content: string }[], temperature: number): Promise<string> {
-  // 使用平台适配器获取平台信息，但群聊仍用同步调用
-  const adapter = getAdapter("openclaw"); // 群聊默认用 OpenClaw 编排
+  const adapter = getAdapter("openclaw");
   const agentConfig: AgentConfig = {
     id: "group-chat", name: "群聊", systemPrompt: "", model, temperature, apiKey,
     llmProvider: provider, agentPlatform: "openclaw", skills: [], channels: [],
@@ -36,213 +47,115 @@ async function resolveGroupAgents(groupId: string, visited = new Set<string>()):
   return agents;
 }
 
-// ==================== 蜂群协作机制 ====================
+function emit(controller: StreamController, encoder: TextEncoder, value: Record<string, unknown>) {
+  controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+}
 
-// 基础模式：按mode字段执行（relay/debate/vote/parallel/roundtable）
-async function executeBasicMode(agents: AgentInfo[], conversationId: string, content: string, mode: string, controller: ReadableStreamDefaultController<Uint8Array>, encoder: TextEncoder) {
-  const history: { role: string; content: string }[] = [{ role: "user", content }];
+function makeRunner(agents: AgentInfo[], conversationId: string, controller: StreamController, encoder: TextEncoder): AgentRunner {
+  return async (agentId, input) => {
+    const agent = agents.find(item => item.id === agentId);
+    if (!agent) throw new Error(`Agent ${agentId} not found`);
+    try {
+      const reply = await callLLM(agent.llmProvider, agent.apiKey, agent.model, [
+        { role: "system", content: agent.systemPrompt }, { role: "user", content: input },
+      ], agent.temperature);
+      const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: agent.name } });
+      emit(controller, encoder, { type: "agent_reply", agentName: agent.name, content: reply, messageId: msg.id });
+      return {
+        runId: conversationId, planId: "group-chat", stageId: "group", agentId, roleId: agent.id,
+        provider: agent.llmProvider, model: agent.model, content: reply, artifacts: [], evidence: [], status: "succeeded", usage: {},
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Agent 调用失败";
+      emit(controller, encoder, { type: "agent_error", agentName: agent.name, error: message });
+      return {
+        runId: conversationId, planId: "group-chat", stageId: "group", agentId, roleId: agent.id,
+        provider: agent.llmProvider, model: agent.model, content: "", artifacts: [], evidence: [], status: "failed", usage: {},
+        error: { code: "llm_call_failed", message, retryable: false },
+      };
+    }
+  };
+}
 
+async function executeBasicMode(agents: AgentInfo[], conversationId: string, content: string, mode: string, controller: StreamController, encoder: TextEncoder) {
+  const run = makeRunner(agents, conversationId, controller, encoder);
   if (mode === "parallel" || mode === "vote") {
-    // 并行/投票：所有Agent同时回答
-    const results = await Promise.allSettled(
-      agents.map(async (agent) => {
-        const msgs = [{ role: "system", content: agent.systemPrompt }, ...history];
-        const reply = await callLLM(agent.llmProvider, agent.apiKey, agent.model, msgs, agent.temperature);
-        const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: agent.name } });
-        return { agent, reply, msg };
-      })
-    );
-    for (const r of results) {
-      if (r.status === "fulfilled") {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: r.value.agent.name, content: r.value.reply, messageId: r.value.msg.id })}\n\n`));
-      } else {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", error: String(r.reason) })}\n\n`));
-      }
+    const input = mode === "vote" ? `${content}\n\n请给出理由，并单独一行写 VOTE: support|oppose|abstain。` : content;
+    const records = await Promise.all(agents.map(agent => run(agent.id, input)));
+    if (mode === "vote") {
+      const ballots = records.map(record => {
+        const vote = parseBallotVote(record.content);
+        return { voterId: record.agentId, vote: vote ?? "invalid", weight: 1 };
+      });
+      const result = tallyBallots(ballots, { quorum: Math.max(1, agents.length / 2), threshold: 0.5 });
+      emit(controller, encoder, {
+        type: "vote_summary",
+        content: `投票状态：${result.status}；支持 ${result.supportWeight}，反对 ${result.opposeWeight}，弃权 ${result.abstainWeight}。`,
+        result,
+      });
     }
-    if (mode === "vote" && results.filter(r => r.status === "fulfilled").length > 0) {
-      const replies = results.filter(r => r.status === "fulfilled").map(r => (r as PromiseFulfilledResult<{ agent: AgentInfo; reply: string }>).value);
-      const summary = `投票结果：${replies.map(r => r.agent.name).join("、")} 各抒己见。`;
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "vote_summary", content: summary })}\n\n`));
-    }
-  } else {
-    // relay/debate/roundtable：多轮顺序
-    const rounds = mode === "relay" ? 1 : 2;
-    for (let round = 0; round < rounds; round++) {
-      for (const agent of agents) {
-        try {
-          const msgs = [{ role: "system", content: agent.systemPrompt }, ...history];
-          const reply = await callLLM(agent.llmProvider, agent.apiKey, agent.model, msgs, agent.temperature);
-          const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: agent.name } });
-          history.push({ role: "assistant", content: `[${agent.name}]: ${reply}` });
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: agent.name, content: reply, messageId: msg.id, round: round + 1 })}\n\n`));
-        } catch (err) {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", agentName: agent.name, error: String(err) })}\n\n`));
-        }
-      }
+    return;
+  }
+  const history: string[] = [];
+  const rounds = mode === "relay" ? 1 : 2;
+  for (let round = 0; round < rounds; round++) {
+    for (const agent of agents) {
+      const input = history.length ? `${content}\n\n此前讨论：\n${history.join("\n")}` : content;
+      const record = await run(agent.id, input);
+      if (record.status === "succeeded") history.push(`[${agent.name}]: ${record.content}`);
     }
   }
 }
 
-// 信号传递模式（Stigmergy）：Agent通过共享"信息素"间接协作
-async function executeStigmergy(agents: AgentInfo[], conversationId: string, content: string, controller: ReadableStreamDefaultController<Uint8Array>, encoder: TextEncoder) {
-  const pheromone: string[] = []; // 信息素池
-  for (const agent of agents) {
-    try {
-      const context = pheromone.length > 0 ? `\n\n[共享信息素]: ${pheromone.join(" | ")}` : "";
-      const msgs = [{ role: "system", content: agent.systemPrompt + context }, { role: "user", content }];
-      const reply = await callLLM(agent.llmProvider, agent.apiKey, agent.model, msgs, agent.temperature);
-      const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: agent.name } });
-      pheromone.push(`${agent.name}: ${reply.slice(0, 100)}`);
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: agent.name, content: reply, messageId: msg.id, pheromone: pheromone.length })}\n\n`));
-    } catch (err) {
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", agentName: agent.name, error: String(err) })}\n\n`));
-    }
-  }
-  controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "pheromone_summary", pheromoneCount: pheromone.length })}\n\n`));
+async function executeStigmergy(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
+  const result = await runStigmergyExecutor(agents.map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+  emit(controller, encoder, { type: "pheromone_summary", pheromoneCount: result.signals.length, status: result.status, signals: result.signals });
 }
 
-// 层级委派模式（Hierarchical）：Leader分配任务，Worker执行
-async function executeHierarchical(agents: AgentInfo[], conversationId: string, content: string, controller: ReadableStreamDefaultController<Uint8Array>, encoder: TextEncoder) {
+async function executeHierarchical(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
   const leader = agents[0];
-  const workers = agents.slice(1);
   if (!leader) return;
-
-  // Leader分析任务并分配
-  try {
-    const leaderMsgs = [{ role: "system", content: leader.systemPrompt + "\n你是组长，需要把任务分解并分配给组员。" }, { role: "user", content: `请分析以下任务并分配给组员(${workers.map(w => w.name).join("、")})：${content}` }];
-    const leaderReply = await callLLM(leader.llmProvider, leader.apiKey, leader.model, leaderMsgs, leader.temperature);
-    const lMsg = await prisma.message.create({ data: { conversationId, role: "assistant", content: leaderReply, agentName: leader.name } });
-    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: leader.name, content: leaderReply, messageId: lMsg.id, role: "leader" })}\n\n`));
-
-    // Workers并行执行
-    const results = await Promise.allSettled(workers.map(async (worker) => {
-      const wMsgs = [{ role: "system", content: worker.systemPrompt }, { role: "user", content: `组长${leader.name}的指示：${leaderReply}\n\n请执行你负责的部分。` }];
-      const reply = await callLLM(worker.llmProvider, worker.apiKey, worker.model, wMsgs, worker.temperature);
-      const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: worker.name } });
-      return { worker, reply, msg };
-    }));
-
-    for (const r of results) {
-      if (r.status === "fulfilled") {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: r.value.worker.name, content: r.value.reply, messageId: r.value.msg.id, role: "worker" })}\n\n`));
-      }
-    }
-
-    // Leader汇总
-    const workerReplies = results.filter(r => r.status === "fulfilled").map(r => (r as PromiseFulfilledResult<{ worker: AgentInfo; reply: string }>).value);
-    const summaryMsgs = [{ role: "system", content: leader.systemPrompt }, { role: "user", content: `组员汇报：\n${workerReplies.map(w => `${w.worker.name}: ${w.reply}`).join("\n")}\n\n请汇总并给出最终结论。` }];
-    const summaryReply = await callLLM(leader.llmProvider, leader.apiKey, leader.model, summaryMsgs, leader.temperature);
-    const sMsg = await prisma.message.create({ data: { conversationId, role: "assistant", content: summaryReply, agentName: `${leader.name}(汇总)` } });
-    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: leader.name, content: summaryReply, messageId: sMsg.id, role: "summary" })}\n\n`));
-  } catch (err) {
-    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", error: String(err) })}\n\n`));
-  }
+  const result = await runHierarchicalExecutor(leader.id, agents.slice(1).map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+  emit(controller, encoder, { type: "hierarchy_summary", status: result.status, workerCount: result.workers.length });
 }
 
-// 流水线模式（Pipeline）：每个Agent处理上一步的输出
-async function executePipeline(agents: AgentInfo[], conversationId: string, content: string, controller: ReadableStreamDefaultController<Uint8Array>, encoder: TextEncoder) {
-  let currentInput = content;
-  for (const agent of agents) {
-    try {
-      const msgs = [{ role: "system", content: agent.systemPrompt }, { role: "user", content: currentInput }];
-      const reply = await callLLM(agent.llmProvider, agent.apiKey, agent.model, msgs, agent.temperature);
-      const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: agent.name } });
-      currentInput = reply;
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: agent.name, content: reply, messageId: msg.id, pipeline: true })}\n\n`));
-    } catch (err) {
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", agentName: agent.name, error: String(err) })}\n\n`));
-    }
-  }
+async function executePipeline(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
+  const result = await runPipelineExecutor(agents.map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+  if (result.status !== "succeeded") emit(controller, encoder, { type: "pipeline_blocked", status: result.status, completedStages: result.records.length });
 }
 
-// 共识模式（Consensus）：Agent必须达成共识
-async function executeConsensus(agents: AgentInfo[], conversationId: string, content: string, controller: ReadableStreamDefaultController<Uint8Array>, encoder: TextEncoder) {
-  const history: { role: string; content: string }[] = [{ role: "user", content }];
+async function executeConsensus(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
+  const run = makeRunner(agents, conversationId, controller, encoder);
+  const records: ExecutionRecord[] = [];
+  const history: string[] = [];
   for (let round = 0; round < 3; round++) {
     for (const agent of agents) {
-      try {
-        const context = round > 0 ? `\n\n[当前讨论]: ${history.slice(-4).map(h => h.content).join(" | ")}` : "";
-        const msgs = [{ role: "system", content: agent.systemPrompt + context + "\n请尝试与其他成员达成共识。" }, ...history.slice(-6)];
-        const reply = await callLLM(agent.llmProvider, agent.apiKey, agent.model, msgs, agent.temperature);
-        const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: agent.name } });
-        history.push({ role: "assistant", content: `[${agent.name}]: ${reply}` });
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: agent.name, content: reply, messageId: msg.id, round: round + 1 })}\n\n`));
-      } catch (err) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", agentName: agent.name, error: String(err) })}\n\n`));
-      }
+      const input = `${content}\n\n当前讨论：${history.slice(-6).join("\n")}\n请列出仍未解决的关键异议；若无，请写 UNRESOLVED: none。`;
+      const record = await run(agent.id, input);
+      records.push(record);
+      if (record.status === "succeeded") history.push(`[${agent.name}]: ${record.content}`);
     }
   }
+  const unresolvedCritical = records.flatMap(record => record.content.split("\n")
+    .map(line => line.match(/^\s*UNRESOLVED\s*:\s*(.+)$/i)?.[1]?.trim())
+    .filter((value): value is string => !!value && !/^(none|无)$/i.test(value)));
+  const result = evaluateConsensus({ unresolvedCritical, evidenceGatePassed: false, roundsUsed: 3, maxRounds: 3, repeatedRounds: 0 });
+  emit(controller, encoder, { type: "consensus_summary", result, note: "群聊没有独立的机器证据门禁，因此不得自动宣称收敛。" });
 }
 
-// 对抗模式（Adversarial）：红蓝对抗
-async function executeAdversarial(agents: AgentInfo[], conversationId: string, content: string, controller: ReadableStreamDefaultController<Uint8Array>, encoder: TextEncoder) {
+async function executeAdversarial(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
   const half = Math.ceil(agents.length / 2);
-  const redTeam = agents.slice(0, half);
-  const blueTeam = agents.slice(half);
-
-  // Red team attacks
-  for (const agent of redTeam) {
-    try {
-      const msgs = [{ role: "system", content: agent.systemPrompt + "\n你是红队（挑战方），请找出问题中的漏洞和风险。" }, { role: "user", content }];
-      const reply = await callLLM(agent.llmProvider, agent.apiKey, agent.model, msgs, agent.temperature);
-      const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: `🔴${agent.name}` } });
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: agent.name, content: reply, messageId: msg.id, team: "red" })}\n\n`));
-    } catch (err) {
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", agentName: agent.name, error: String(err) })}\n\n`));
-    }
-  }
-
-  // Blue team defends
-  const redReplies = (await prisma.message.findMany({ where: { conversationId, role: "assistant" }, orderBy: { createdAt: "desc" }, take: half })).map(m => m.content).join("\n");
-  for (const agent of blueTeam) {
-    try {
-      const msgs = [{ role: "system", content: agent.systemPrompt + "\n你是蓝队（防守方），请回应红队的质疑并完善方案。" }, { role: "user", content: `原始问题：${content}\n\n红队质疑：${redReplies}` }];
-      const reply = await callLLM(agent.llmProvider, agent.apiKey, agent.model, msgs, agent.temperature);
-      const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: `🔵${agent.name}` } });
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: agent.name, content: reply, messageId: msg.id, team: "blue" })}\n\n`));
-    } catch (err) {
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", agentName: agent.name, error: String(err) })}\n\n`));
-    }
-  }
+  const result = await runAdversarialExecutor(agents.slice(0, half).map(agent => agent.id), agents.slice(half).map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+  emit(controller, encoder, { type: "adversarial_summary", status: result.status, objectionCount: result.objections.length, defenseCount: result.defenses.length });
 }
 
-// 导师-学徒模式（Mentor-Mentee）：资深Agent指导新手
-async function executeMentor(agents: AgentInfo[], conversationId: string, content: string, controller: ReadableStreamDefaultController<Uint8Array>, encoder: TextEncoder) {
+async function executeMentor(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
   const mentor = agents[0];
-  const mentees = agents.slice(1);
   if (!mentor) return;
-
-  // Mentor先给出示范
-  try {
-    const mMsgs = [{ role: "system", content: mentor.systemPrompt + "\n你是导师，请先示范如何处理这个任务。" }, { role: "user", content }];
-    const mentorReply = await callLLM(mentor.llmProvider, mentor.apiKey, mentor.model, mMsgs, mentor.temperature);
-    const mMsg = await prisma.message.create({ data: { conversationId, role: "assistant", content: mentorReply, agentName: `👨‍🏫${mentor.name}` } });
-    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: mentor.name, content: mentorReply, messageId: mMsg.id, role: "mentor" })}\n\n`));
-
-    // Mentees学习并尝试
-    for (const mentee of mentees) {
-      try {
-        const wMsgs = [{ role: "system", content: mentee.systemPrompt + "\n你是学徒，请参考导师的示范来处理任务。" }, { role: "user", content: `导师${mentor.name}的示范：${mentorReply}\n\n请基于导师的思路，给出你的处理。` }];
-        const reply = await callLLM(mentee.llmProvider, mentee.apiKey, mentee.model, wMsgs, mentee.temperature);
-        const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: `🎓${mentee.name}` } });
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: mentee.name, content: reply, messageId: msg.id, role: "mentee" })}\n\n`));
-      } catch (err) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", agentName: mentee.name, error: String(err) })}\n\n`));
-      }
-    }
-
-    // Mentor点评
-    const menteeReplies = (await prisma.message.findMany({ where: { conversationId, role: "assistant" }, orderBy: { createdAt: "desc" }, take: mentees.length })).map(m => m.content);
-    const fMsgs = [{ role: "system", content: mentor.systemPrompt + "\n请点评学徒的表现。" }, { role: "user", content: `学徒表现：${menteeReplies.join("\n")}\n\n请给出点评和改进建议。` }];
-    const feedback = await callLLM(mentor.llmProvider, mentor.apiKey, mentor.model, fMsgs, mentor.temperature);
-    const fMsg = await prisma.message.create({ data: { conversationId, role: "assistant", content: feedback, agentName: `${mentor.name}(点评)` } });
-    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_reply", agentName: mentor.name, content: feedback, messageId: fMsg.id, role: "feedback" })}\n\n`));
-  } catch (err) {
-    controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "agent_error", error: String(err) })}\n\n`));
-  }
+  const result = await runMentorExecutor(mentor.id, agents.slice(1).map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+  emit(controller, encoder, { type: "mentor_summary", attemptCount: result.attempts.length, trainedWeights: result.trainedWeights });
 }
 
-// ==================== 主入口 ====================
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -250,34 +163,27 @@ export async function POST(request: Request) {
     if (!conversationId || !content?.trim()) {
       return new Response(JSON.stringify({ error: "参数不完整" }), { status: 400, headers: { "Content-Type": "application/json" } });
     }
-
-    const conversation = await prisma.conversation.findUnique({
-      where: { id: conversationId },
-      include: { group: true },
-    });
-    if (!conversation?.groupId) {
-      return new Response(JSON.stringify({ error: "对话未关联群组" }), { status: 400, headers: { "Content-Type": "application/json" } });
-    }
-
+    const conversation = await prisma.conversation.findUnique({ where: { id: conversationId }, include: { group: true } });
+    if (!conversation?.groupId) return new Response(JSON.stringify({ error: "对话未关联群组" }), { status: 400, headers: { "Content-Type": "application/json" } });
     const agents = await resolveGroupAgents(conversation.groupId);
-    if (agents.length === 0) {
-      return new Response(JSON.stringify({ error: "群组中没有Agent" }), { status: 400, headers: { "Content-Type": "application/json" } });
-    }
-
-    // 保存用户消息
-    await prisma.message.create({ data: { conversationId, role: "user", content: content.trim() } });
+    if (agents.length === 0) return new Response(JSON.stringify({ error: "群组中没有Agent" }), { status: 400, headers: { "Content-Type": "application/json" } });
 
     const group = conversation.group;
-    const mode = group?.mode || "relay";
-    const swarmMode = group?.swarmMode || "basic";
+    const selected = selectOrganizationMode({ swarmMode: group?.swarmMode || "basic", mode: group?.mode || "relay", taskSpec: body.taskSpec });
+    const mode = selected.baseMode;
+    const swarmMode = selected.swarmMode;
+    const organizationPlan = selected.plan;
+    if (organizationPlan?.humanControl === "approve" && body.approvalConfirmed !== true) {
+      return new Response(JSON.stringify({ error: "approval_required", message: "高风险任务需要明确批准后执行" }), { status: 409, headers: { "Content-Type": "application/json" } });
+    }
 
+    await prisma.message.create({ data: { conversationId, role: "user", content: content.trim() } });
     const stream = new ReadableStream({
       start(controller) {
         const encoder = new TextEncoder();
         (async () => {
           try {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "start", agentCount: agents.length, mode, swarmMode })}\n\n`));
-
+            emit(controller, encoder, { type: "start", agentCount: agents.length, mode, swarmMode, organizationPlan });
             switch (swarmMode) {
               case "stigmergy": await executeStigmergy(agents, conversationId, content, controller, encoder); break;
               case "hierarchical": await executeHierarchical(agents, conversationId, content, controller, encoder); break;
@@ -287,16 +193,14 @@ export async function POST(request: Request) {
               case "mentor": await executeMentor(agents, conversationId, content, controller, encoder); break;
               default: await executeBasicMode(agents, conversationId, content, mode, controller, encoder); break;
             }
-
             await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "done" })}\n\n`));
+            emit(controller, encoder, { type: "done" });
           } catch (error: unknown) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "error", error: error instanceof Error ? error.message : "群组聊天失败" })}\n\n`));
+            emit(controller, encoder, { type: "error", error: error instanceof Error ? error.message : "群组聊天失败" });
           } finally { controller.close(); }
         })();
       },
     });
-
     return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" } });
   } catch (error) {
     console.error("Group chat API error:", error);

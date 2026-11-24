@@ -1,6 +1,6 @@
 export interface Ballot {
   voterId: string;
-  vote: "support" | "oppose" | "abstain";
+  vote: "support" | "oppose" | "abstain" | "invalid";
   weight: number;
 }
 
@@ -51,4 +51,13 @@ export function evaluateConsensus(input: { unresolvedCritical: string[]; evidenc
     unresolved: input.unresolvedCritical,
     reason: input.evidenceGatePassed ? "rounds-or-budget" : "evidence-missing",
   };
+}
+
+
+export function parseBallotVote(content: string): Ballot["vote"] | null {
+  const english = content.match(/(?:^|\n)\s*VOTE\s*:\s*(support|oppose|abstain)\b/i);
+  if (english) return english[1].toLowerCase() as Ballot["vote"];
+  const chinese = content.match(/(?:^|\n)\s*投票\s*[：:]\s*(支持|反对|弃权)/);
+  if (chinese) return chinese[1] === "支持" ? "support" : chinese[1] === "反对" ? "oppose" : "abstain";
+  return null;
 }
