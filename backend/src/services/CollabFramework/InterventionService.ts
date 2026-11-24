@@ -275,7 +275,7 @@ export class InterventionService extends EventEmitter {
 
   async executeIntervention(interventionId: string): Promise<InterventionRecord> {
     const record = this.getRecord(interventionId);
-    if (record.status !== InterventionStatus.APPROVED && record.status !== InterventionStatus.PENDING) {
+    if (record.status !== InterventionStatus.APPROVED) {
       throw new Error(`Cannot execute intervention in status ${record.status}`);
     }
     record.status = InterventionStatus.EXECUTING;

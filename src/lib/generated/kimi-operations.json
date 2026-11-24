@@ -2662,6 +2662,14 @@
       "source": "src/app/api/ontology/stats/route.ts"
     },
     {
+      "id": "research:GET:/api/research/activity-register",
+      "service": "research",
+      "method": "GET",
+      "path": "/api/research/activity-register",
+      "risk": "read",
+      "source": "src/app/api/research/activity-register/route.ts"
+    },
+    {
       "id": "research:GET:/api/research/code-reviews",
       "service": "research",
       "method": "GET",
@@ -2830,6 +2838,14 @@
       "source": "src/app/api/research/notes/route.ts"
     },
     {
+      "id": "research:GET:/api/research/organization-policies",
+      "service": "research",
+      "method": "GET",
+      "path": "/api/research/organization-policies",
+      "risk": "read",
+      "source": "src/app/api/research/organization-policies/route.ts"
+    },
+    {
       "id": "research:GET:/api/research/panels",
       "service": "research",
       "method": "GET",
@@ -2860,6 +2876,14 @@
       "path": "/api/research/papers",
       "risk": "read",
       "source": "src/app/api/research/papers/route.ts"
+    },
+    {
+      "id": "research:GET:/api/research/physical-intuition/structures",
+      "service": "research",
+      "method": "GET",
+      "path": "/api/research/physical-intuition/structures",
+      "risk": "read",
+      "source": "src/app/api/research/physical-intuition/structures/route.ts"
     },
     {
       "id": "research:GET:/api/research/pipelines",
@@ -2894,6 +2918,14 @@
       "source": "src/app/api/research/pipelines/[id]/tasks/route.ts"
     },
     {
+      "id": "research:GET:/api/research/protocol-consistency",
+      "service": "research",
+      "method": "GET",
+      "path": "/api/research/protocol-consistency",
+      "risk": "read",
+      "source": "src/app/api/research/protocol-consistency/route.ts"
+    },
+    {
       "id": "research:GET:/api/research/protocol-requests",
       "service": "research",
       "method": "GET",
@@ -2908,6 +2940,14 @@
       "path": "/api/research/protocol-requests/[id]",
       "risk": "read",
       "source": "src/app/api/research/protocol-requests/[id]/route.ts"
+    },
+    {
+      "id": "research:GET:/api/research/protocol-requests/[id]/followups",
+      "service": "research",
+      "method": "GET",
+      "path": "/api/research/protocol-requests/[id]/followups",
+      "risk": "read",
+      "source": "src/app/api/research/protocol-requests/[id]/followups/route.ts"
     },
     {
       "id": "research:GET:/api/research/registry",
@@ -2964,6 +3004,14 @@
       "path": "/api/research/review-boards/[id]/reviews/stats",
       "risk": "read",
       "source": "src/app/api/research/review-boards/[id]/reviews/stats/route.ts"
+    },
+    {
+      "id": "research:GET:/api/research/runs",
+      "service": "research",
+      "method": "GET",
+      "path": "/api/research/runs",
+      "risk": "read",
+      "source": "src/app/api/research/runs/route.ts"
     },
     {
       "id": "research:GET:/api/research/scenarios",
@@ -3302,6 +3350,14 @@
       "source": "src/app/api/research/notes/route.ts"
     },
     {
+      "id": "research:POST:/api/research/organization-preview",
+      "service": "research",
+      "method": "POST",
+      "path": "/api/research/organization-preview",
+      "risk": "write",
+      "source": "src/app/api/research/organization-preview/route.ts"
+    },
+    {
       "id": "research:POST:/api/research/panels",
       "service": "research",
       "method": "POST",
@@ -3324,6 +3380,14 @@
       "path": "/api/research/panels/[id]/members",
       "risk": "write",
       "source": "src/app/api/research/panels/[id]/members/route.ts"
+    },
+    {
+      "id": "research:POST:/api/research/physical-intuition/evaluate",
+      "service": "research",
+      "method": "POST",
+      "path": "/api/research/physical-intuition/evaluate",
+      "risk": "write",
+      "source": "src/app/api/research/physical-intuition/evaluate/route.ts"
     },
     {
       "id": "research:POST:/api/research/pipelines",
@@ -3364,6 +3428,22 @@
       "path": "/api/research/protocol-requests/[id]/evidence",
       "risk": "write",
       "source": "src/app/api/research/protocol-requests/[id]/evidence/route.ts"
+    },
+    {
+      "id": "research:POST:/api/research/protocol-requests/[id]/followups/reconcile",
+      "service": "research",
+      "method": "POST",
+      "path": "/api/research/protocol-requests/[id]/followups/reconcile",
+      "risk": "write",
+      "source": "src/app/api/research/protocol-requests/[id]/followups/reconcile/route.ts"
+    },
+    {
+      "id": "research:POST:/api/research/protocol-requests/[id]/method-status-corrections",
+      "service": "research",
+      "method": "POST",
+      "path": "/api/research/protocol-requests/[id]/method-status-corrections",
+      "risk": "write",
+      "source": "src/app/api/research/protocol-requests/[id]/method-status-corrections/route.ts"
     },
     {
       "id": "research:POST:/api/research/protocol-requests/[id]/receipts",

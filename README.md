@@ -68,9 +68,9 @@ npm --prefix backend run test:unit
 npm --prefix backend run build
 ```
 
-当前实测：根平台 50 项单元测试通过；本次新增规律包代码 lint、TypeScript 检查和 Next standalone 构建通过。此前后端集群 12 项单元测试及 Express 构建已通过，但本轮未重复执行。`lint:all` 仍有存量问题，不能据此宣称全库 lint 通过。
+本次实测：根平台 113 项单元测试、后端集群 12 项单元测试通过；根平台与后端 lint 均为 0 错误、0 警告，TypeScript 检查、Next standalone 构建和 Express 构建均通过。实时 API 集成脚本及其他端到端场景不据此视为已验证。
 
-操作目录由 `node scripts/generate-kimi-operations.mjs` 生成，当前为 439 个操作。该数字只表示已登记路由，不表示全部已端到端验证。
+操作目录由 `node scripts/generate-kimi-operations.mjs` 生成，当前为 457 个操作。该数字只表示已登记路由，不表示全部已端到端验证。
 
 ## 安全与数据
 
@@ -78,6 +78,14 @@ npm --prefix backend run build
 - `db:push` 不再默认接受数据丢失；只有明确选择 `db:push:unsafe` 才允许；
 - 生产数据库迁移必须单独审查，历史 Agent 的其他供应商密钥由专门迁移清理；
 - 高风险写入、发布、部署和模型训练需要独立验收，不由单元测试代替。
+
+## 任务感知组织内核
+
+- [任务—组织方式使用手册](docs/ORGANIZATION_PLAYBOOK.md)：九类任务、七种蜂群、七类架构补丁及其验收边界。
+- [组织方案界面接入契约](docs/ORGANIZATION_UI_CONTRACT.md)：无模型预览、群聊事件、运行记录与高风险批准。
+- [设计说明](docs/superpowers/specs/2026-11-24-task-aware-organization-design.md) 与 [实施计划](docs/superpowers/plans/2026-11-24-task-aware-organization.md)。
+
+预览接口不调用模型；投票不代替证明；失败、缺证据和不收敛均不作为成功。当前分支交付 API 与界面契约，不宣称已实现新的前端页面。
 
 ## License
 

@@ -114,25 +114,19 @@ export class SwarmCoordinator extends EventEmitter {
       return { best: undefined, ranked: [], consensus: undefined, merged: '' };
     }
 
-    // 按 token 效率排序（内容长度 / tokens，越高越好）
-    const ranked = [...results].sort((a, b) => {
-      const scoreA = a.tokens ? a.content.length / a.tokens : a.content.length;
-      const scoreB = b.tokens ? b.content.length / b.tokens : b.content.length;
-      return scoreB - scoreA;
-    });
+    // 保留输入顺序；token 效率和正文长度不是证据质量。
+    const ranked = [...results];
+    const best: SwarmResult | undefined = undefined;
 
-    const best = ranked[0];
-
-    // 简单共识：如果所有结果相似，取最长公共子串（这里用首句相同作为启发）
+    // 首句一致只作为文本启发，不提升证据等级。
     const firstSentences = results.map((r) => r.content.split(/[。！？.!?]/)[0].trim());
     const consensus = firstSentences.every((s) => s === firstSentences[0])
       ? firstSentences[0]
       : undefined;
 
-    // 合并所有结果
     const merged = results.map((r, i) => `--- 结果 ${i + 1} [${r.engineId}] ---\n${r.content}`).join('\n\n');
 
-    this.emit('swarm:aggregate', { count: results.length, bestId: best.taskId, hasConsensus: !!consensus });
+    this.emit('swarm:aggregate', { count: results.length, hasConsensus: !!consensus, qualityJudgment: 'not_attempted' });
 
     return { best, ranked, consensus, merged };
   }

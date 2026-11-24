@@ -93,3 +93,30 @@ prisma/dev.db-journal
 *.db
 *.db-journal
 
+
+# Local research runs and user-provided archives
+.tmp/
+__pycache__/
+*.pyc
+/data/physical-intuition/model-reviews/
+/data/physical-intuition/forward-calibration/
+/data/zhihu-invites/
+
+# 可复核研究图：仅允许物理直觉架构说明图
+!research/physical-intuition/assets/physical-intuition-architecture.svg
+!research/physical-intuition/zero-cdm/spectrum-comparison.svg
+!research/physical-intuition/zero-cdm/convergence-comparison.svg
+!research/physical-intuition/zero-cdm/camb-crosscode-comparison.svg
+!research/physical-intuition/zero-cdm/recfast-systematics-comparison.svg
+!research/physical-intuition/zero-cdm/tt-convention-correction.svg
+!research/physical-intuition/zero-cdm/pk-bandpower-comparison.svg
+!research/physical-intuition/zero-cdm/native-transfer-comparison.svg
+!research/physical-intuition/zero-cdm/same-run-power-comparison.svg
+!research/physical-intuition/zero-cdm/interpolator-construction-comparison.svg
+!research/physical-intuition/zero-cdm/comoving-bandpower-comparison.svg
+!research/physical-intuition/zero-cdm/recombination-bandpower-comparison.svg
+!research/physical-intuition/zero-cdm/recombination-matched-bandpower-comparison.svg
+!research/physical-intuition/zero-cdm/phase-sampling-comparison.svg
+!research/physical-intuition/zero-cdm/k800-path-comparison.svg
+!research/physical-intuition/zero-cdm/planck-lensing-cmbmarged.svg
+!research/physical-intuition/zero-cdm/bbn-comparison.svg

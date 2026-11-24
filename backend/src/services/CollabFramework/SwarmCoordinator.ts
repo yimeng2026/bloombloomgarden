@@ -361,7 +361,7 @@ export class SwarmCoordinator extends EventEmitter {
     if (!coordinatorId || !agentIds.includes(coordinatorId)) {
       throw new Error('Coordinator not found in chariot');
     }
-    const decomposition = await this.dispatchToAgent(coordinatorId, { ...task, type: 'decompose' } as any);
+    await this.dispatchToAgent(coordinatorId, { ...task, type: 'decompose' } as any);
     const children = this.getChariotChildren(chariot.id);
     const results: SubtaskResult[] = [];
     for (const child of children) {
@@ -532,34 +532,53 @@ export class SwarmCoordinator extends EventEmitter {
     const startTime = Date.now();
     const agentIds = chariot.agentIds;
     const mode = chariot.executionMode;
+    const collected: SubtaskResult[] = [];
+    let streamFailed = false;
+
+    // 在转发原事件的同时收集真实结果；不重跑非流式版本。
+    const collect = async function* <T extends { type: string }>(events: AsyncIterable<T>): AsyncGenerator<T, void> {
+      for await (const event of events) {
+        if (event.type === 'subtask_complete' || event.type === 'subtask_error') {
+          const item = event as unknown as { subtaskId: string; success?: boolean; data?: unknown; error?: string };
+          collected.push({
+            subtaskId: item.subtaskId,
+            success: event.type === 'subtask_complete' && item.success === true,
+            data: event.type === 'subtask_complete' ? item.data : item.error,
+          });
+        }
+        yield event;
+      }
+    };
 
     yield { type: 'start', chariotId, taskId: task.id, mode, agentCount: agentIds.length };
 
     try {
       switch (mode) {
         case ExecutionMode.SEQUENTIAL:
-          yield* this.executeSequentialStream(agentIds, task);
+          yield* collect(this.executeSequentialStream(agentIds, task));
           break;
         case ExecutionMode.PARALLEL:
-          yield* this.executeParallelStream(agentIds, task);
+          yield* collect(this.executeParallelStream(agentIds, task));
           break;
         case ExecutionMode.HIERARCHICAL:
-          yield* this.executeHierarchicalStream(chariot, agentIds, task);
+          yield* collect(this.executeHierarchicalStream(chariot, agentIds, task));
           break;
         case ExecutionMode.DYNAMIC:
-          yield* this.executeDynamicStream(agentIds, task);
+          yield* collect(this.executeDynamicStream(agentIds, task));
           break;
         default:
+          streamFailed = true;
           yield { type: 'error', error: `Unknown execution mode: ${mode}` };
       }
     } catch (err: any) {
-      yield { type: 'error', error: err.message };
+      streamFailed = true;
+      yield { type: 'error', error: err instanceof Error ? err.message : String(err) };
     }
 
-    const totalElapsed = Date.now() - startTime;
-    // 重新执行一次非流式版本来获取最终结果（或者缓存结果）
-    // 这里简化：直接返回一个聚合结果
-    yield { type: 'complete', result: { success: true, data: [], metadata: { totalSubtasks: agentIds.length, completedSubtasks: 0, failedSubtasks: 0 } }, totalElapsedMs: totalElapsed };
+    const result = streamFailed || collected.length === 0
+      ? { success: false, data: [], metadata: { totalSubtasks: collected.length, completedSubtasks: 0, failedSubtasks: collected.filter(item => !item.success).length } }
+      : this.aggregateResults(collected);
+    yield { type: 'complete', result, totalElapsedMs: Date.now() - startTime };
   }
 
   private async *executeSequentialStream(agentIds: string[], task: Task): AsyncIterable<
@@ -591,11 +610,6 @@ export class SwarmCoordinator extends EventEmitter {
     | { type: 'subtask_error'; agentId: string; subtaskId: string; error: string; willRetry: boolean }
   > {
     const subtasks = this.decomposeTask(task, agentIds.length);
-    const promises = agentIds.map(async (agentId, i) => {
-      const subtask = subtasks[i];
-      // 先发送 start 事件（通过回调）
-      return { agentId, subtask, index: i };
-    });
 
     // 并行启动所有任务
     const running = agentIds.map(async (agentId, i) => {
@@ -607,7 +621,6 @@ export class SwarmCoordinator extends EventEmitter {
     });
 
     // 由于 AsyncGenerator 不支持真正的并行 yield，我们按完成顺序 yield
-    const completed = new Set<number>();
     const results = await Promise.all(running);
     for (const r of results) {
       yield { type: 'subtask_start', agentId: r.agentId, subtaskId: r.subtaskId, index: r.index, total: agentIds.length };
@@ -681,6 +694,7 @@ export class SwarmCoordinator extends EventEmitter {
   }
 
   private selectOptimalMode(task: Task, _agentIds: string[]): ExecutionMode {
+    void _agentIds;
     const payload = task.payload as any;
     if (payload?.requiresCoordination) return ExecutionMode.HIERARCHICAL;
     if (payload?.canParallelize) return ExecutionMode.PARALLEL;
