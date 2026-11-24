@@ -79,6 +79,14 @@ npm --prefix backend run build
 - 生产数据库迁移必须单独审查，历史 Agent 的其他供应商密钥由专门迁移清理；
 - 高风险写入、发布、部署和模型训练需要独立验收，不由单元测试代替。
 
+## 任务感知组织内核
+
+- [任务—组织方式使用手册](docs/ORGANIZATION_PLAYBOOK.md)：九类任务、七种蜂群、七类架构补丁及其验收边界。
+- [组织方案界面接入契约](docs/ORGANIZATION_UI_CONTRACT.md)：无模型预览、群聊事件、运行记录与高风险批准。
+- [设计说明](docs/superpowers/specs/2026-11-24-task-aware-organization-design.md) 与 [实施计划](docs/superpowers/plans/2026-11-24-task-aware-organization.md)。
+
+预览接口不调用模型；投票不代替证明；失败、缺证据和不收敛均不作为成功。当前分支交付 API 与界面契约，不宣称已实现新的前端页面。
+
 ## License
 
 MIT，见 [LICENSE](LICENSE)。
