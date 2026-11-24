@@ -2838,6 +2838,14 @@
       "source": "src/app/api/research/notes/route.ts"
     },
     {
+      "id": "research:GET:/api/research/organization-policies",
+      "service": "research",
+      "method": "GET",
+      "path": "/api/research/organization-policies",
+      "risk": "read",
+      "source": "src/app/api/research/organization-policies/route.ts"
+    },
+    {
       "id": "research:GET:/api/research/panels",
       "service": "research",
       "method": "GET",
@@ -2996,6 +3004,14 @@
       "path": "/api/research/review-boards/[id]/reviews/stats",
       "risk": "read",
       "source": "src/app/api/research/review-boards/[id]/reviews/stats/route.ts"
+    },
+    {
+      "id": "research:GET:/api/research/runs",
+      "service": "research",
+      "method": "GET",
+      "path": "/api/research/runs",
+      "risk": "read",
+      "source": "src/app/api/research/runs/route.ts"
     },
     {
       "id": "research:GET:/api/research/scenarios",
@@ -3324,6 +3340,14 @@
       "path": "/api/research/notes",
       "risk": "write",
       "source": "src/app/api/research/notes/route.ts"
+    },
+    {
+      "id": "research:POST:/api/research/organization-preview",
+      "service": "research",
+      "method": "POST",
+      "path": "/api/research/organization-preview",
+      "risk": "write",
+      "source": "src/app/api/research/organization-preview/route.ts"
     },
     {
       "id": "research:POST:/api/research/panels",

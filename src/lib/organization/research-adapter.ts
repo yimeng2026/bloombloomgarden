@@ -1,4 +1,4 @@
-import type { PromptContext } from "./research-prompts";
+import type { PromptContext } from "../research-prompts";
 import { parseTaskSpec } from "./types";
 import { routeOrganization } from "./router";
 import type { OrganizationPlan } from "./types";
