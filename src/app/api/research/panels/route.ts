@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { buildPanelFilter } from "@/lib/panel-filter";
+import { serializePanelStrategy } from "@/lib/organization/research-adapter";
 
 export const runtime = "nodejs";
 
@@ -57,6 +58,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { name, description, domain, strategy } = body;
+    const normalizedStrategy = serializePanelStrategy(strategy);
 
     if (!name || typeof name !== "string" || name.trim().length === 0) {
       return NextResponse.json(
@@ -71,7 +73,7 @@ export async function POST(request: NextRequest) {
         description: description || "",
         domain: domain || "interdisciplinary",
         status: "active",
-        strategy: typeof strategy === "object" ? JSON.stringify(strategy) : strategy || "{}",
+        strategy: normalizedStrategy,
       },
       include: {
         members: true,
