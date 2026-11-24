@@ -5,9 +5,9 @@ import { createArtifact, createSignal, type SharedSignal } from "../organization
 
 export type AgentRunner = (agentId: string, input: string) => Promise<ExecutionRecord>;
 
-export function selectOrganizationMode(input: { swarmMode: string; mode: string; taskSpec?: unknown }) {
+export function selectOrganizationMode(input: { swarmMode: string; mode: string; taskSpec?: unknown; architecturePatches?: Array<import("../organization/types").ArchitecturePatchId | { id: import("../organization/types").ArchitecturePatchId; version?: string; config?: Record<string, unknown> }> }) {
   if (input.taskSpec === undefined) return { swarmMode: input.swarmMode, baseMode: input.mode, routed: false, plan: null };
-  const plan = routeOrganization(parseTaskSpec(input.taskSpec));
+  const plan = routeOrganization(parseTaskSpec(input.taskSpec), { architecturePatches: input.architecturePatches });
   return { swarmMode: plan.swarmMode, baseMode: plan.baseMode ?? "relay", routed: true, plan };
 }
 

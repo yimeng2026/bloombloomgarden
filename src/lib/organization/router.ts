@@ -1,11 +1,25 @@
 import { createHash } from "node:crypto";
 import { POLICY_MATRIX, POLICY_VERSION } from "./policies";
-import type { OrganizationPlan, TaskSpec } from "./types";
+import { ARCHITECTURE_PATCHES, decorateWithPatches } from "./patches";
+import type { ArchitecturePatchId, OrganizationPlan, TaskSpec } from "./types";
 
-export function routeOrganization(task: TaskSpec, overrides: { swarmMode?: OrganizationPlan["swarmMode"] } = {}): OrganizationPlan {
+export interface OrganizationOverrides {
+  swarmMode?: OrganizationPlan["swarmMode"];
+  architecturePatches?: Array<ArchitecturePatchId | { id: ArchitecturePatchId; version?: string; config?: Record<string, unknown> }>;
+}
+
+export function routeOrganization(task: TaskSpec, overrides: OrganizationOverrides = {}): OrganizationPlan {
   const rule = POLICY_MATRIX[task.taskKind];
   const swarmMode = overrides.swarmMode ?? rule.swarmMode;
   if (!(swarmMode in { basic: 1, stigmergy: 1, hierarchical: 1, pipeline: 1, consensus: 1, adversarial: 1, mentor: 1 })) throw new Error("Unknown swarmMode");
+  const architecturePatches = (overrides.architecturePatches ?? []).map(patch => {
+    const id = typeof patch === "string" ? patch : patch.id;
+    return {
+      id,
+      version: typeof patch === "object" && patch.version ? patch.version : ARCHITECTURE_PATCHES[id]?.version ?? "unknown",
+      config: typeof patch === "object" ? patch.config ?? {} : {},
+    };
+  });
   const gateIds: string[] = [...rule.gates];
   const roles = [
     { roleId: "contributor", responsibility: "独立完成任务", required: true },
@@ -17,8 +31,8 @@ export function routeOrganization(task: TaskSpec, overrides: { swarmMode?: Organ
     kind: gateId === "human-approval" ? "human" as const : gateId.match(/lean|tests|reproduction/) ? "machine" as const : "evidence" as const,
     required: true,
   }));
-  const stable = JSON.stringify({ task, rule, swarmMode });
-  return {
+  const stable = JSON.stringify({ task, rule, swarmMode, architecturePatches });
+  return decorateWithPatches({
     planId: createHash("sha256").update(stable).digest("hex").slice(0, 24),
     policyVersion: POLICY_VERSION,
     taskSpec: task,
@@ -35,6 +49,6 @@ export function routeOrganization(task: TaskSpec, overrides: { swarmMode?: Organ
     humanControl: task.risk === "high" ? "approve" : task.risk === "medium" ? "copilot" : "observe",
     rationale: [`任务类型 ${task.taskKind} 使用 ${swarmMode}`, `必需门禁：${gateIds.join("、")}`],
     estimatedModelCalls: { min: Math.min(2, task.budget.maxModelCalls), max: Math.min(8, task.budget.maxModelCalls) },
-    architecturePatches: [],
-  };
+    architecturePatches,
+  });
 }

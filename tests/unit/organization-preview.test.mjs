@@ -21,6 +21,20 @@ test("preview returns a frozen plan without an adapter", async () => {
   expect(body.modelCalls).toBe(0);
 });
 
+test("preview accepts bounded architecture patches without model calls", async () => {
+  const response = await POST(new Request("http://local/api/research/organization-preview", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      taskSpec: { taskKind: "hypothesis_exploration", objective: "检查新理论", deliverables: ["反例表"], budget: { maxModelCalls: 4 } },
+      overrides: { architecturePatches: ["blackboard", { id: "lineage", config: { promotion: "gated" } }] },
+    }),
+  }));
+  expect(response.status).toBe(200);
+  const body = await response.json();
+  expect(body.data.architecturePatches.map(patch => patch.id)).toEqual(["blackboard", "lineage"]);
+  expect(body.modelCalls).toBe(0);
+});
+
 test("invalid preview fails without model calls", async () => {
   const response = await POST(new Request("http://local/api/research/organization-preview", {
     method: "POST",

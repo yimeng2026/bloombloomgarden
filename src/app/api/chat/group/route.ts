@@ -10,6 +10,7 @@ import {
   type AgentRunner,
 } from "@/lib/swarm/executors";
 import { evaluateConsensus, parseBallotVote, tallyBallots } from "@/lib/organization/decision";
+import { applyPatchGates } from "@/lib/organization/patches";
 import type { ExecutionRecord } from "@/lib/organization/types";
 
 type AgentInfo = { id: string; name: string; systemPrompt: string; model: string; temperature: number; apiKey: string; llmProvider: string; agentPlatform: string };
@@ -51,7 +52,7 @@ function emit(controller: StreamController, encoder: TextEncoder, value: Record<
   controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
 }
 
-function makeRunner(agents: AgentInfo[], conversationId: string, controller: StreamController, encoder: TextEncoder): AgentRunner {
+function makeRunner(agents: AgentInfo[], conversationId: string, controller: StreamController, encoder: TextEncoder, executionRecords: ExecutionRecord[]): AgentRunner {
   return async (agentId, input) => {
     const agent = agents.find(item => item.id === agentId);
     if (!agent) throw new Error(`Agent ${agentId} not found`);
@@ -61,24 +62,28 @@ function makeRunner(agents: AgentInfo[], conversationId: string, controller: Str
       ], agent.temperature);
       const msg = await prisma.message.create({ data: { conversationId, role: "assistant", content: reply, agentName: agent.name } });
       emit(controller, encoder, { type: "agent_reply", agentName: agent.name, content: reply, messageId: msg.id });
-      return {
+      const record: ExecutionRecord = {
         runId: conversationId, planId: "group-chat", stageId: "group", agentId, roleId: agent.id,
         provider: agent.llmProvider, model: agent.model, content: reply, artifacts: [], evidence: [], status: "succeeded", usage: {},
       };
+      executionRecords.push(record);
+      return record;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Agent 调用失败";
       emit(controller, encoder, { type: "agent_error", agentName: agent.name, error: message });
-      return {
+      const record: ExecutionRecord = {
         runId: conversationId, planId: "group-chat", stageId: "group", agentId, roleId: agent.id,
         provider: agent.llmProvider, model: agent.model, content: "", artifacts: [], evidence: [], status: "failed", usage: {},
         error: { code: "llm_call_failed", message, retryable: false },
       };
+      executionRecords.push(record);
+      return record;
     }
   };
 }
 
-async function executeBasicMode(agents: AgentInfo[], conversationId: string, content: string, mode: string, controller: StreamController, encoder: TextEncoder) {
-  const run = makeRunner(agents, conversationId, controller, encoder);
+async function executeBasicMode(agents: AgentInfo[], conversationId: string, content: string, mode: string, controller: StreamController, encoder: TextEncoder, executionRecords: ExecutionRecord[]) {
+  const run = makeRunner(agents, conversationId, controller, encoder, executionRecords);
   if (mode === "parallel" || mode === "vote") {
     const input = mode === "vote" ? `${content}\n\n请给出理由，并单独一行写 VOTE: support|oppose|abstain。` : content;
     const records = await Promise.all(agents.map(agent => run(agent.id, input)));
@@ -107,25 +112,25 @@ async function executeBasicMode(agents: AgentInfo[], conversationId: string, con
   }
 }
 
-async function executeStigmergy(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
-  const result = await runStigmergyExecutor(agents.map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+async function executeStigmergy(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder, executionRecords: ExecutionRecord[]) {
+  const result = await runStigmergyExecutor(agents.map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder, executionRecords));
   emit(controller, encoder, { type: "pheromone_summary", pheromoneCount: result.signals.length, status: result.status, signals: result.signals });
 }
 
-async function executeHierarchical(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
+async function executeHierarchical(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder, executionRecords: ExecutionRecord[]) {
   const leader = agents[0];
   if (!leader) return;
-  const result = await runHierarchicalExecutor(leader.id, agents.slice(1).map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+  const result = await runHierarchicalExecutor(leader.id, agents.slice(1).map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder, executionRecords));
   emit(controller, encoder, { type: "hierarchy_summary", status: result.status, workerCount: result.workers.length });
 }
 
-async function executePipeline(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
-  const result = await runPipelineExecutor(agents.map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+async function executePipeline(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder, executionRecords: ExecutionRecord[]) {
+  const result = await runPipelineExecutor(agents.map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder, executionRecords));
   if (result.status !== "succeeded") emit(controller, encoder, { type: "pipeline_blocked", status: result.status, completedStages: result.records.length });
 }
 
-async function executeConsensus(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
-  const run = makeRunner(agents, conversationId, controller, encoder);
+async function executeConsensus(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder, executionRecords: ExecutionRecord[]) {
+  const run = makeRunner(agents, conversationId, controller, encoder, executionRecords);
   const records: ExecutionRecord[] = [];
   const history: string[] = [];
   for (let round = 0; round < 3; round++) {
@@ -143,16 +148,16 @@ async function executeConsensus(agents: AgentInfo[], conversationId: string, con
   emit(controller, encoder, { type: "consensus_summary", result, note: "群聊没有独立的机器证据门禁，因此不得自动宣称收敛。" });
 }
 
-async function executeAdversarial(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
+async function executeAdversarial(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder, executionRecords: ExecutionRecord[]) {
   const half = Math.ceil(agents.length / 2);
-  const result = await runAdversarialExecutor(agents.slice(0, half).map(agent => agent.id), agents.slice(half).map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+  const result = await runAdversarialExecutor(agents.slice(0, half).map(agent => agent.id), agents.slice(half).map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder, executionRecords));
   emit(controller, encoder, { type: "adversarial_summary", status: result.status, objectionCount: result.objections.length, defenseCount: result.defenses.length });
 }
 
-async function executeMentor(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder) {
+async function executeMentor(agents: AgentInfo[], conversationId: string, content: string, controller: StreamController, encoder: TextEncoder, executionRecords: ExecutionRecord[]) {
   const mentor = agents[0];
   if (!mentor) return;
-  const result = await runMentorExecutor(mentor.id, agents.slice(1).map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder));
+  const result = await runMentorExecutor(mentor.id, agents.slice(1).map(agent => agent.id), content, makeRunner(agents, conversationId, controller, encoder, executionRecords));
   emit(controller, encoder, { type: "mentor_summary", attemptCount: result.attempts.length, trainedWeights: result.trainedWeights });
 }
 
@@ -169,7 +174,7 @@ export async function POST(request: Request) {
     if (agents.length === 0) return new Response(JSON.stringify({ error: "群组中没有Agent" }), { status: 400, headers: { "Content-Type": "application/json" } });
 
     const group = conversation.group;
-    const selected = selectOrganizationMode({ swarmMode: group?.swarmMode || "basic", mode: group?.mode || "relay", taskSpec: body.taskSpec });
+    const selected = selectOrganizationMode({ swarmMode: group?.swarmMode || "basic", mode: group?.mode || "relay", taskSpec: body.taskSpec, architecturePatches: body.architecturePatches });
     const mode = selected.baseMode;
     const swarmMode = selected.swarmMode;
     const organizationPlan = selected.plan;
@@ -178,6 +183,7 @@ export async function POST(request: Request) {
     }
 
     await prisma.message.create({ data: { conversationId, role: "user", content: content.trim() } });
+    const executionRecords: ExecutionRecord[] = [];
     const stream = new ReadableStream({
       start(controller) {
         const encoder = new TextEncoder();
@@ -185,16 +191,19 @@ export async function POST(request: Request) {
           try {
             emit(controller, encoder, { type: "start", agentCount: agents.length, mode, swarmMode, organizationPlan });
             switch (swarmMode) {
-              case "stigmergy": await executeStigmergy(agents, conversationId, content, controller, encoder); break;
-              case "hierarchical": await executeHierarchical(agents, conversationId, content, controller, encoder); break;
-              case "pipeline": await executePipeline(agents, conversationId, content, controller, encoder); break;
-              case "consensus": await executeConsensus(agents, conversationId, content, controller, encoder); break;
-              case "adversarial": await executeAdversarial(agents, conversationId, content, controller, encoder); break;
-              case "mentor": await executeMentor(agents, conversationId, content, controller, encoder); break;
-              default: await executeBasicMode(agents, conversationId, content, mode, controller, encoder); break;
+              case "stigmergy": await executeStigmergy(agents, conversationId, content, controller, encoder, executionRecords); break;
+              case "hierarchical": await executeHierarchical(agents, conversationId, content, controller, encoder, executionRecords); break;
+              case "pipeline": await executePipeline(agents, conversationId, content, controller, encoder, executionRecords); break;
+              case "consensus": await executeConsensus(agents, conversationId, content, controller, encoder, executionRecords); break;
+              case "adversarial": await executeAdversarial(agents, conversationId, content, controller, encoder, executionRecords); break;
+              case "mentor": await executeMentor(agents, conversationId, content, controller, encoder, executionRecords); break;
+              default: await executeBasicMode(agents, conversationId, content, mode, controller, encoder, executionRecords); break;
             }
+            const patchGates = organizationPlan ? applyPatchGates(organizationPlan, executionRecords) : [];
+            const status = executionRecords.some(record => record.status !== "succeeded") || patchGates.some(gate => gate.status !== "passed") ? "inconclusive" : "completed";
             await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
-            emit(controller, encoder, { type: "done" });
+            emit(controller, encoder, { type: "patch_gates", gates: patchGates });
+            emit(controller, encoder, { type: "done", status });
           } catch (error: unknown) {
             emit(controller, encoder, { type: "error", error: error instanceof Error ? error.message : "群组聊天失败" });
           } finally { controller.close(); }
