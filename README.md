@@ -4,7 +4,7 @@
 
 **完整手册：[Kimi 专用无界面研究使用手册](docs/KIMI_HEADLESS_RESEARCH_GUIDE.md)**
 
-![Kimi 专用无界面研究架构](docs/images/kimi-headless-architecture.png)
+![Kimi Agent 生态系统坐标系](docs/agent-ecosystem/3D_Agent_Ecosystem_Coordinate_System.png)
 
 ## 核心边界
 
