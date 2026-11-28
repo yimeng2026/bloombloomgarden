@@ -13,6 +13,7 @@
 - `KIMI_API_KEY` 只用于模型调用，`GARDEN_AGENT_TOKEN` 只用于授权调用花园；
 - 文本解析不是 Lean 编译，零 sorry 不是完整证明，LLM 评议不是独立证明；
 - 操作数量、论文数量和生成速度不作为科研真实性指标。
+证据记录格式见 [yimeng2026/evidence-schema](https://github.com/yimeng2026/evidence-schema)。
 
 ## 安装与启动
 
