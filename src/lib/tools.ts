@@ -16,7 +16,12 @@ export type ToolName =
   | "chart-gen"
   | "sql-query"
   | "knowledge-graph"
-  | "ontology";
+  | "ontology"
+  // FLORA: 语言先验引导的生化采样工具组（契约与实现见 github.com/yimeng2026/FLORA）
+  | "bio-db-query"
+  | "bio-fold"
+  | "bio-structure-analyze"
+  | "bio-validate";
 
 export interface ToolDefinition {
   name: ToolName;
@@ -410,6 +415,79 @@ async function SQLQuery(params: Record<string, unknown>): Promise<string> {
   }
 }
 
+// ===================== FLORA 生物计算工具（转发外部 bio_service）=====================
+
+const BIO_SERVICE_URL = process.env.BIO_SERVICE_URL || "http://127.0.0.1:8100";
+
+async function postBioService(endpoint: string, payload: Record<string, unknown>): Promise<string> {
+  try {
+    const resp = await fetch(`${BIO_SERVICE_URL}${endpoint}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      return `bio_service ${endpoint} 失败：HTTP ${resp.status} ${await resp.text()}`;
+    }
+    const data = await resp.json();
+    return JSON.stringify(data, null, 2);
+  } catch (err) {
+    return `bio_service ${endpoint} 错误：${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
+/** BioDbQuery - 折叠前检索同源结构/注释/突变位点（只读）
+ * @param params.db - uniprot | rcsb | pubchem | chembl
+ * @param params.query - 检索词或序列
+ */
+async function BioDbQuery(params: Record<string, unknown>): Promise<string> {
+  const sequences = Array.isArray(params.sequences) ? params.sequences : [];
+  return postBioService("/db-query", {
+    sequences,
+    ligands: Array.isArray(params.ligands) ? params.ligands : [],
+    db: typeof params.db === "string" ? params.db : undefined,
+    query: typeof params.query === "string" ? params.query : undefined,
+  });
+}
+
+/** BioFold - 可微引导折叠（重算力写操作，受 kimi-control allowWrites + confirm 约束）
+ * @param params.sequences / params.chains - 链序列
+ * @param params.guidance - GuidancePotentialSpec
+ */
+async function BioFold(params: Record<string, unknown>): Promise<string> {
+  return postBioService("/fold", {
+    chains: params.chains ?? params.sequences ?? [],
+    ligands: params.ligands ?? [],
+    guidance: params.guidance,
+    inpaint: params.inpaint,
+    relaxWithOpenMM: params.relaxWithOpenMM ?? true,
+  });
+}
+
+/** BioStructureAnalyze - 确定性几何解析（只读，杜绝 LLM 读坐标幻觉）
+ * @param params.pdbPath - 结构文件路径
+ * @param params.tasks - dssp | contact_map | pockets | distances | vectors | cath_domain
+ */
+async function BioStructureAnalyze(params: Record<string, unknown>): Promise<string> {
+  return postBioService("/analyze", {
+    pdbPath: params.pdbPath,
+    tasks: Array.isArray(params.tasks) ? params.tasks : ["dssp", "vectors", "contact_map"],
+    segments: params.querySelectors ?? params.segments,
+  });
+}
+
+/** BioValidate - 物理/几何自检与门禁（只读）
+ * @param params.pdbPath - 结构文件路径
+ * @param params.guidance - GuidancePotentialSpec（计算约束满足度）
+ */
+async function BioValidate(params: Record<string, unknown>): Promise<string> {
+  return postBioService("/validate", {
+    pdbPath: params.pdbPath,
+    guidance: params.guidance,
+    corePlddt: typeof params.corePlddt === "number" ? params.corePlddt : 85,
+  });
+}
+
 // ===================== 工具映射 =====================
 
 const TOOL_MAP: Record<ToolName, (params: Record<string, unknown>) => Promise<string>> = {
@@ -423,6 +501,10 @@ const TOOL_MAP: Record<ToolName, (params: Record<string, unknown>) => Promise<st
   "sql-query": SQLQuery,
   "knowledge-graph": KnowledgeGraph,
   "ontology": Ontology,
+  "bio-db-query": BioDbQuery,
+  "bio-fold": BioFold,
+  "bio-structure-analyze": BioStructureAnalyze,
+  "bio-validate": BioValidate,
 };
 
 // ===================== 工具注册表 =====================

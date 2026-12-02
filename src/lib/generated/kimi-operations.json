@@ -3246,6 +3246,14 @@
       "source": "src/app/api/ontology/schemas/route.ts"
     },
     {
+      "id": "research:POST:/api/research/bio-folding-loop",
+      "service": "research",
+      "method": "POST",
+      "path": "/api/research/bio-folding-loop",
+      "risk": "write",
+      "source": "src/app/api/research/bio-folding-loop/route.ts"
+    },
+    {
       "id": "research:POST:/api/research/code-reviews",
       "service": "research",
       "method": "POST",
