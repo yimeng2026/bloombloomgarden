@@ -4,6 +4,7 @@
 
 import { search } from "duck-duck-scrape";
 import yahooFinance from "yahoo-finance2";
+import { falsify, type FalsifyParams } from "@/lib/falsify";
 // ===================== 工具类型定义 =====================
 
 export type ToolName =
@@ -21,7 +22,8 @@ export type ToolName =
   | "bio-db-query"
   | "bio-fold"
   | "bio-structure-analyze"
-  | "bio-validate";
+  | "bio-validate"
+  | "research-falsify";
 
 export interface ToolDefinition {
   name: ToolName;
@@ -488,6 +490,30 @@ async function BioValidate(params: Record<string, unknown>): Promise<string> {
   });
 }
 
+/** ResearchFalsify - FLORA 可证伪审计协议（纯本地计算，无外部服务）
+ *  输入 C1/C2/C0（distance: 各 seed 距离数组；precision: 各靶点 precision），输出 PASS/FAIL/KILL。
+ *  @param params.mode - "distance" | "precision"
+ *  @param params.targets - [{ name, c1[], c2[], c0?[] }]
+ */
+async function ResearchFalsify(params: Record<string, unknown>): Promise<string> {
+  try {
+    const mode = params.mode === "precision" ? "precision" : "distance";
+    const targets = Array.isArray(params.targets) ? (params.targets as FalsifyParams["targets"]) : [];
+    if (targets.length === 0) return "research-falsify 失败：targets[] 不能为空";
+    const result = falsify({
+      mode,
+      targets,
+      seedMin: typeof params.seedMin === "number" ? params.seedMin : undefined,
+      margin: typeof params.margin === "number" ? params.margin : undefined,
+      alpha: typeof params.alpha === "number" ? params.alpha : undefined,
+      nboot: typeof params.nboot === "number" ? params.nboot : undefined,
+    });
+    return JSON.stringify(result, null, 2);
+  } catch (err) {
+    return `research-falsify 错误：${err instanceof Error ? err.message : String(err)}`;
+  }
+}
+
 // ===================== 工具映射 =====================
 
 const TOOL_MAP: Record<ToolName, (params: Record<string, unknown>) => Promise<string>> = {
@@ -505,6 +531,7 @@ const TOOL_MAP: Record<ToolName, (params: Record<string, unknown>) => Promise<st
   "bio-fold": BioFold,
   "bio-structure-analyze": BioStructureAnalyze,
   "bio-validate": BioValidate,
+  "research-falsify": ResearchFalsify,
 };
 
 // ===================== 工具注册表 =====================
