@@ -3310,6 +3310,14 @@
       "source": "src/app/api/research/competitions/[id]/rounds/route.ts"
     },
     {
+      "id": "research:POST:/api/research/falsify",
+      "service": "research",
+      "method": "POST",
+      "path": "/api/research/falsify",
+      "risk": "write",
+      "source": "src/app/api/research/falsify/route.ts"
+    },
+    {
       "id": "research:POST:/api/research/init",
       "service": "research",
       "method": "POST",
